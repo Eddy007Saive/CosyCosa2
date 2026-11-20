@@ -3,8 +3,14 @@
  *
  * Comportement (ordre prioritaire) :
  *   1. URL Cloudinary → extrait public_id et rebuild avec w_${width},q_${q},f_auto,c_limit
- *   2. URL externe (Airbnb, Unsplash, Pexels…) → PASSTHROUGH STRICT (rien n'est ajouté)
- *   3. Slot path (sans http) → URL Cloudinary depuis ROOT
+ *   2. URL Unsplash / Pexels → même URL avec le paramètre `w` (et `q` si fourni)
+ *      remplacé par la largeur demandée : ces CDN redimensionnent côté serveur
+ *   3. Autre URL externe (Airbnb, xmlcal…) → PASSTHROUGH STRICT (rien n'est ajouté,
+ *      les URL signées ne supportent aucun paramètre supplémentaire)
+ *   4. Slot path (sans http) → URL Cloudinary depuis ROOT
+ *
+ * Les fichiers de `public/` (ex. /cosycasa-logo.png) doivent être passés avec
+ * `unoptimized`, sinon la règle 4 les transformerait en URL Cloudinary.
  *
  * Bénéfices : srcset responsive auto + AVIF/WebP/JPG par négociation + pas d'upscale.
  */
@@ -31,12 +37,24 @@ export default function cloudinaryLoader({ src: rawSrc, width, quality }: Loader
     return `https://res.cloudinary.com/${sourceCloud}/image/upload/w_${width},q_${q},f_auto,c_limit/${publicId}`;
   }
 
-  // 2. Toute autre URL externe → passthrough strict
+  // 2. Unsplash / Pexels → largeur transmise au CDN (srcset responsive réel)
+  if (/^https?:\/\/images\.(unsplash|pexels)\.com\//i.test(src)) {
+    try {
+      const url = new URL(src);
+      url.searchParams.set('w', String(width));
+      if (typeof quality === 'number') url.searchParams.set('q', String(quality));
+      return url.toString();
+    } catch {
+      return src;
+    }
+  }
+
+  // 3. Toute autre URL externe → passthrough strict
   if (/^https?:\/\//i.test(src)) {
     return src;
   }
 
-  // 3. Slot path (chemin relatif) → URL Cloudinary
+  // 4. Slot path (chemin relatif) → URL Cloudinary
   const cleanSlot = src.replace(/^\/+/, '').replace(/\.(jpe?g|webp|png|avif|gif)$/i, '');
   return `https://res.cloudinary.com/${CLOUD_NAME}/image/upload/w_${width},q_${q},f_auto,c_limit/${cleanSlot}`;
 }

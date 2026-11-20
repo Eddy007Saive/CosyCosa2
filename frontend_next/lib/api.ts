@@ -7,6 +7,55 @@ const api = axios.create({
   headers: { "Content-Type": "application/json" },
 });
 
+// --- Admin session -----------------------------------------------------------
+// The backend issues a signed token at login and requires it on every write
+// route. It lives in sessionStorage (cleared when the tab closes).
+const ADMIN_TOKEN_KEY = "orso_admin_token";
+const ADMIN_FLAG_KEY = "orso_admin_auth";
+
+export const getAdminToken = (): string | null => {
+  if (typeof window === "undefined") return null;
+  try { return sessionStorage.getItem(ADMIN_TOKEN_KEY); } catch { return null; }
+};
+export const setAdminToken = (token: string) => {
+  try { sessionStorage.setItem(ADMIN_TOKEN_KEY, token); } catch { /* storage unavailable */ }
+};
+export const clearAdminSession = () => {
+  try {
+    sessionStorage.removeItem(ADMIN_TOKEN_KEY);
+    sessionStorage.removeItem(ADMIN_FLAG_KEY);
+  } catch { /* storage unavailable */ }
+};
+
+const handleExpiredSession = () => {
+  if (!getAdminToken()) return;
+  clearAdminSession();
+  if (window.location.pathname.startsWith("/admin")) window.location.reload();
+};
+
+api.interceptors.request.use((config) => {
+  const token = getAdminToken();
+  if (token) config.headers.Authorization = `Bearer ${token}`;
+  return config;
+});
+api.interceptors.response.use(
+  (response) => response,
+  (error) => {
+    if (error.response?.status === 401 && error.config?.url !== "/admin/login") handleExpiredSession();
+    return Promise.reject(error);
+  }
+);
+
+// fetch() with the admin token, for the admin pages' direct calls
+export const adminFetch = async (url: string, options: RequestInit = {}): Promise<Response> => {
+  const token = getAdminToken();
+  const headers = new Headers(options.headers);
+  if (token) headers.set("Authorization", `Bearer ${token}`);
+  const response = await fetch(url, { ...options, headers });
+  if (response.status === 401) handleExpiredSession();
+  return response;
+};
+
 export const getProperties = (params?: Record<string, unknown>) =>
   api.get("/properties", { params }).then((r) => r.data);
 
@@ -50,11 +99,39 @@ export const getPriceQuote = (
 export const createBooking = (data: Record<string, unknown>) =>
   api.post("/bookings", data).then((r) => r.data);
 
+export interface BookingSettings {
+  deposit_percent: number;
+  balance_due_days: number;
+  cgv_version: string;
+  payment_collector: string;
+}
+
+// Public booking rules (deposit %, balance due days, CGV version)
+export const getBookingSettings = (): Promise<BookingSettings> =>
+  api.get("/settings/booking").then((r) => r.data);
+
+// Record the guest's acceptance of the CGV / contract before redirecting to Beds24
+export const recordBookingConsent = (data: {
+  property_id: string;
+  check_in: string;
+  check_out: string;
+  guests: number;
+  children: number;
+  total_price: number;
+  currency: string;
+  deposit_percent: number;
+  language: string;
+  cgv_version: string;
+}) => api.post("/bookings/consent", data).then((r) => r.data);
+
 export const submitContact = (data: Record<string, unknown>) =>
   api.post("/contact", data).then((r) => r.data);
 
 export const adminLogin = (password: string) =>
-  api.post("/admin/login", { password }).then((r) => r.data);
+  api.post("/admin/login", { password }).then((r) => {
+    if (r.data?.token) setAdminToken(r.data.token);
+    return r.data;
+  });
 
 export const getAdminProperties = () =>
   api.get("/properties", { params: { include_hidden: true } }).then((r) => r.data);

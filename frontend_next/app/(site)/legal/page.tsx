@@ -83,8 +83,27 @@ export default function LegalPage() {
               </p>
             </section>
 
+            <section>
+              <h2 className="orso-h3 mb-4">9. Réservation en ligne, contrat de location et encaissement</h2>
+              <p className="orso-body">
+                Cosy Casa (SARL AT OME) agit exclusivement en qualité de prestataire de services de conciergerie pour le compte des propriétaires. Elle n&apos;est ni propriétaire des biens proposés, ni agent immobilier, et ne détient pas de carte professionnelle au sens de la loi n° 70-9 du 2 janvier 1970 dite loi Hoguet.
+              </p>
+              <p className="orso-body mt-4">
+                Les contrats de location conclus via le moteur de réservation de ce site sont conclus entre le voyageur et :<br /><br />
+                <strong>GRAVITIMMO</strong>, exploitant la marque <strong>FLUXIA</strong><br />
+                SARL immatriculée au RCS de Paris sous le numéro 984 748 889<br />
+                Siège social : 26 rue Bosquet, 75007 Paris<br />
+                Titulaire de la carte professionnelle G, agent immobilier mandaté par le propriétaire du bien<br />
+                Contact : <a href="mailto:support@fluxia-conciergerie.fr" className="text-[#2e2e2e] underline">support@fluxia-conciergerie.fr</a>
+              </p>
+              <p className="orso-body mt-4">
+                Les paiements sont réalisés en ligne via la solution sécurisée Stripe et encaissés par FLUXIA sur un compte séquestre dédié. Cosy Casa n&apos;encaisse aucun fonds pour le compte des voyageurs. Les conditions de réservation, de paiement et d&apos;annulation sont détaillées dans nos{' '}
+                <Link href="/cgv" className="text-[#2e2e2e] underline">Conditions Générales de Vente</Link>.
+              </p>
+            </section>
+
             <p className="orso-caption mt-12 text-gray-500">
-              Dernière mise à jour : Mars 2026
+              Dernière mise à jour : Septembre 2026
             </p>
           </div>
         </div>

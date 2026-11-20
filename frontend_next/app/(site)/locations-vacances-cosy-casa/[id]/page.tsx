@@ -3,7 +3,7 @@
 import { useState, useEffect, use } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { useTranslation } from 'react-i18next';
+import { useTranslation, Trans } from 'react-i18next';
 import {
   MapPin, Users, Bed, Bath,
   ChevronLeft, ChevronRight,
@@ -18,9 +18,10 @@ import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
 import { Skeleton } from '@/components/ui/skeleton';
 import { toast } from 'sonner';
-import { format, addDays, addMonths, differenceInDays, parseISO, eachDayOfInterval } from 'date-fns';
+import { format, addDays, addMonths, differenceInDays, parseISO, eachDayOfInterval, startOfDay } from 'date-fns';
 import { fr, enUS, es, it } from 'date-fns/locale';
-import { getProperty, getPriceQuote, submitContact, getPropertyAvailability } from '@/lib/api';
+import { getProperty, getPriceQuote, submitContact, getPropertyAvailability, getBookingSettings, recordBookingConsent } from '@/lib/api';
+import type { BookingSettings } from '@/lib/api';
 import { PropertyImage } from '@/components/PropertyImage';
 import { LightboxImage } from '@/components/LightboxImage';
 
@@ -53,6 +54,17 @@ export default function PropertyDetailPage({ params }: { params: Promise<{ id: s
   const [submittingContact, setSubmittingContact] = useState(false);
   const [lightboxOpen, setLightboxOpen] = useState(false);
   const [lightboxIndex, setLightboxIndex] = useState(0);
+  // Booking rules (deposit %, CGV version) + consent state
+  const [bookingSettings, setBookingSettings] = useState<BookingSettings | null>(null);
+  const [cgvAccepted, setCgvAccepted] = useState(false);
+  const [redirecting, setRedirecting] = useState(false);
+
+  // Load public booking rules once (deposit %, balance due days, CGV version)
+  useEffect(() => {
+    getBookingSettings()
+      .then(setBookingSettings)
+      .catch((error) => console.error('Failed to load booking settings:', error));
+  }, []);
 
   useEffect(() => {
     setLoading(true);
@@ -145,8 +157,57 @@ export default function PropertyDetailPage({ params }: { params: Promise<{ id: s
     };
   }, [lightboxOpen, property]);
 
-  const handleBookOnBeds24 = () => {
-    if (!property.beds24_id || !property.beds24_room_id || !checkIn || !checkOut || !priceQuote?.available) return;
+  // --- Payment schedule (contrat de réservation directe, art. 4.3) ---
+  // Deposit % comes from the backend; the full price is due when arrival is
+  // less than `balanceDueDays` away. The same rule lives in server.py
+  // (effective_deposit_percent) — keep both in sync.
+  const depositPercent = bookingSettings?.deposit_percent ?? 100;
+  const balanceDueDays = bookingSettings?.balance_due_days ?? 30;
+  const daysUntilArrival = checkIn
+    ? differenceInDays(startOfDay(checkIn), startOfDay(new Date()))
+    : null;
+  const effectiveDepositPercent =
+    daysUntilArrival !== null && daysUntilArrival < balanceDueDays ? 100 : depositPercent;
+  const totalPrice: number = priceQuote?.available ? priceQuote.total_price || 0 : 0;
+  const depositAmount = Math.round(totalPrice * effectiveDepositPercent) / 100;
+  const balanceAmount = Math.round((totalPrice - depositAmount) * 100) / 100;
+  const fmtPrice = (n: number | null | undefined) =>
+    Number(n || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+  // Record CGV acceptance, then open the Beds24 booking page (Stripe payment).
+  // The tab is opened synchronously inside the click so popup blockers allow
+  // it; it is pointed at Beds24 only once the consent has been stored.
+  const handleBookOnBeds24 = async () => {
+    if (!property?.beds24_id || !property?.beds24_room_id || !checkIn || !checkOut || !priceQuote?.available) return;
+    if (!cgvAccepted) {
+      toast.error(t('booking.consentRequired'));
+      return;
+    }
+
+    const paymentTab = window.open('', '_blank');
+    setRedirecting(true);
+    try {
+      await recordBookingConsent({
+        property_id: property.id,
+        check_in: format(checkIn, 'yyyy-MM-dd'),
+        check_out: format(checkOut, 'yyyy-MM-dd'),
+        guests: numAdult,
+        children: numChild,
+        total_price: priceQuote.total_price,
+        currency: priceQuote.currency || 'EUR',
+        deposit_percent: effectiveDepositPercent,
+        language: i18n.language,
+        cgv_version: bookingSettings?.cgv_version || '',
+      });
+    } catch (error) {
+      console.error('Consent recording failed:', error);
+      if (paymentTab) paymentTab.close();
+      setRedirecting(false);
+      const detail = (error as { response?: { data?: { detail?: string } } })?.response?.data?.detail;
+      toast.error(detail || t('booking.consentError'));
+      return;
+    }
+
     const params = new URLSearchParams({
       propid: property.beds24_id,
       roomid: property.beds24_room_id,
@@ -160,9 +221,15 @@ export default function PropertyDetailPage({ params }: { params: Promise<{ id: s
       numchild: String(numChild),
       [`br1-${property.beds24_room_id}`]: 'Réserver',
       g: 'st',
-      pc: '100',
+      pc: String(effectiveDepositPercent),
     });
-    window.open(`https://beds24.com/booking2.php?${params.toString()}`, '_blank');
+    const paymentUrl = `https://beds24.com/booking2.php?${params.toString()}`;
+    if (paymentTab) {
+      paymentTab.location.href = paymentUrl;
+    } else {
+      window.location.href = paymentUrl;
+    }
+    setRedirecting(false);
   };
 
   const isDateBlocked = (date: Date) =>
@@ -558,15 +625,56 @@ export default function PropertyDetailPage({ params }: { params: Promise<{ id: s
                       <div className="mb-6 py-4 border-t border-gray-200">
                         {priceQuote.available ? (
                           <>
-                            <div className="flex justify-between mb-2">
-                              <span className="text-gray-600">{Math.round(priceQuote.price_per_night)}€ x {priceQuote.nights} {priceQuote.nights > 1 ? t('property.nights') : t('property.night')}</span>
-                              <span>{Math.round(priceQuote.total_price)}€</span>
+                            <div className="flex justify-between mb-1 text-sm text-gray-500">
+                              <span>{format(checkIn as Date, 'd MMM', { locale })} → {format(checkOut as Date, 'd MMM', { locale })}</span>
+                              <span>{priceQuote.nights} {priceQuote.nights > 1 ? t('property.nights') : t('property.night')}</span>
                             </div>
-                            <div className="flex justify-between font-medium pt-4 border-t border-gray-200">
-                              <span>{t('property.totalPrice')}</span>
-                              <span className="font-serif text-xl">{Math.round(priceQuote.total_price)}€</span>
+                            {priceQuote.cleaning_fee > 0 && (
+                              <div className="flex justify-between mb-1 text-sm text-gray-500">
+                                <span>{t('booking.cleaningIncluded')}</span>
+                                <span>{fmtPrice(priceQuote.cleaning_fee)}€</span>
+                              </div>
+                            )}
+                            <div className="flex justify-between font-medium pt-3 border-t border-gray-200 mt-3">
+                              <span>{t('booking.priceTtc')}</span>
+                              <span className="font-serif text-xl">{fmtPrice(priceQuote.total_price)}€</span>
                             </div>
-                            <p className="text-xs text-green-600 mt-2 flex items-center gap-1">
+                            {priceQuote.security_deposit > 0 && (
+                              <div className="flex justify-between mt-2 text-xs text-gray-500">
+                                <span>{t('booking.securityDeposit')}</span>
+                                <span>{fmtPrice(priceQuote.security_deposit)}€</span>
+                              </div>
+                            )}
+
+                            {/* Payment schedule */}
+                            <div className="mt-4 pt-3 border-t border-gray-200 text-sm space-y-1" data-testid="payment-schedule">
+                              {effectiveDepositPercent >= 100 ? (
+                                <>
+                                  <div className="flex justify-between">
+                                    <span>{t('booking.fullPaymentToday')}</span>
+                                    <span className="font-medium">{fmtPrice(totalPrice)}€</span>
+                                  </div>
+                                  {depositPercent < 100 && (
+                                    <p className="text-xs text-gray-500">
+                                      {t('booking.fullPaymentReason', { days: balanceDueDays })}
+                                    </p>
+                                  )}
+                                </>
+                              ) : (
+                                <>
+                                  <div className="flex justify-between">
+                                    <span>{t('booking.depositToday', { percent: effectiveDepositPercent })}</span>
+                                    <span className="font-medium">{fmtPrice(depositAmount)}€</span>
+                                  </div>
+                                  <div className="flex justify-between text-gray-500">
+                                    <span>{t('booking.balanceLater', { days: balanceDueDays })}</span>
+                                    <span>{fmtPrice(balanceAmount)}€</span>
+                                  </div>
+                                </>
+                              )}
+                            </div>
+
+                            <p className="text-xs text-green-600 mt-3 flex items-center gap-1">
                               <Check className="w-3 h-3" />Dates disponibles - Prix garanti
                             </p>
                           </>
@@ -591,13 +699,47 @@ export default function PropertyDetailPage({ params }: { params: Promise<{ id: s
                       </div>
                     )}
 
+                    {/* CGV / contract acceptance — required before payment (note FLUXIA §3) */}
+                    {priceQuote?.available && property.beds24_id && (
+                      <div className="mb-6" data-testid="cgv-consent">
+                        <label className="flex items-start gap-3 cursor-pointer text-sm text-gray-700">
+                          <input
+                            type="checkbox"
+                            checked={cgvAccepted}
+                            onChange={(e) => setCgvAccepted(e.target.checked)}
+                            className="mt-1 h-4 w-4 shrink-0 accent-[#2e2e2e] rounded-none border-gray-300"
+                            data-testid="cgv-consent-checkbox"
+                          />
+                          <span>
+                            <Trans
+                              i18nKey="booking.acceptCgv"
+                              components={{
+                                cgv: <Link href="/cgv" target="_blank" rel="noopener noreferrer" className="underline underline-offset-2" />,
+                                cancel: <Link href="/cgv#annulation" target="_blank" rel="noopener noreferrer" className="underline underline-offset-2" />,
+                              }}
+                            />
+                          </span>
+                        </label>
+                        <p className="text-xs text-gray-500 mt-3 leading-relaxed">
+                          {t('booking.contractNotice')}
+                        </p>
+                      </div>
+                    )}
+
                     <Button
                       className="orso-btn-primary w-full"
-                      disabled={!priceQuote?.available || loadingPrice}
+                      disabled={!priceQuote?.available || loadingPrice || redirecting || !cgvAccepted}
                       onClick={handleBookOnBeds24}
+                      data-testid="book-now-btn"
                     >
-                      {loadingPrice ? <Loader2 className="w-4 h-4 animate-spin mr-2" /> : null}
-                      {priceQuote?.min_stay_error ? `Minimum ${priceQuote.min_stay} nuits` : priceQuote?.available === false ? 'Non disponible' : t('property.bookNow')}
+                      {loadingPrice || redirecting ? <Loader2 className="w-4 h-4 animate-spin mr-2" /> : null}
+                      {redirecting
+                        ? t('booking.redirecting')
+                        : priceQuote?.min_stay_error
+                        ? `Minimum ${priceQuote.min_stay} nuits`
+                        : priceQuote?.available === false
+                        ? 'Non disponible'
+                        : t('property.bookNow')}
                     </Button>
 
                     {property.beds24_id && (

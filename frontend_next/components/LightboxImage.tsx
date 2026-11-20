@@ -1,7 +1,8 @@
 'use client';
 
-import { useState, useEffect } from 'react';
-import { buildBlurUrl, buildCloudinaryUrl } from '@/lib/cloudinary';
+import { useState } from 'react';
+import Image from 'next/image';
+import { buildBlurUrl } from '@/lib/cloudinary';
 
 type Props = {
   src: string;
@@ -11,36 +12,40 @@ type Props = {
 
 /**
  * Image lightbox plein écran avec blur-up.
- *   - URL Cloudinary : version 1920px max via buildCloudinaryUrl (bandwidth ↓)
- *   - Blur background pendant le chargement
+ *   - Image HD servie par next/image : le loader Cloudinary génère le srcset
+ *     responsive (jusqu'à ~1920px pour sizes="95vw") + AVIF/WebP auto
+ *   - Blur background pendant le chargement (URL Cloudinary floutée, passée en
+ *     `unoptimized` pour que le loader ne remplace pas la transformation e_blur)
  *   - object-contain pour préserver l'aspect ratio
  */
 export function LightboxImage({ src, alt, onClick }: Props) {
-  const [loaded, setLoaded] = useState(false);
+  // On mémorise la source chargée plutôt qu'un booléen : au changement de
+  // `src`, `loaded` repasse à false sans avoir besoin d'un effet de reset.
+  const [loadedSrc, setLoadedSrc] = useState<string | null>(null);
+  const loaded = loadedSrc === src;
   const isCloudinary = src.includes('res.cloudinary.com');
-  const hdSrc = isCloudinary ? buildCloudinaryUrl(src, { width: 1920, quality: 85 }) : src;
   const blurUrl = isCloudinary ? buildBlurUrl(src) : null;
 
-  // Reset au changement d'image
-  useEffect(() => {
-    setLoaded(false);
-  }, [src]);
-
   return (
-    <div className="relative" onClick={onClick}>
+    <div className="relative w-[95vw] h-[90vh]" onClick={onClick}>
       {blurUrl && !loaded && (
-        <img
+        <Image
           src={blurUrl}
           alt=""
           aria-hidden
-          className="absolute inset-0 w-full h-full object-contain blur-2xl scale-110"
+          fill
+          unoptimized
+          className="object-contain blur-2xl scale-110"
         />
       )}
-      <img
-        src={hdSrc}
+      <Image
+        src={src}
         alt={alt}
-        onLoad={() => setLoaded(true)}
-        className={`max-w-[95vw] max-h-[90vh] object-contain transition-opacity duration-300 ${loaded ? 'opacity-100' : 'opacity-0'}`}
+        fill
+        sizes="95vw"
+        quality={85}
+        onLoad={() => setLoadedSrc(src)}
+        className={`object-contain transition-opacity duration-300 ${loaded ? 'opacity-100' : 'opacity-0'}`}
       />
     </div>
   );

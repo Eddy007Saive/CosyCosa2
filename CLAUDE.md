@@ -4,16 +4,18 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project Overview
 
-**CosyCosa2** is the website for **Cosy Casa**, a luxury concierge and property management service for short-term vacation rentals in South Corsica (Porto-Vecchio, Lecci, Pinarello). The stack is React (frontend) + FastAPI/MongoDB (backend), with Beds24 as the external property management system.
+**CosyCosa2** is the website for **Cosy Casa**, a luxury concierge and property management service for short-term vacation rentals in South Corsica (Porto-Vecchio, Lecci, Pinarello). The stack is Next.js 16 (frontend, `frontend_next/`) + FastAPI/MongoDB (backend), with Beds24 as the external property management system. The `frontend/` folder is the old Create React App version and is no longer the one being developed; `backend/routers/` is an unfinished split of `server.py` that is not wired into the app.
 
 ## Common Commands
 
-### Frontend (from `frontend/`)
+### Frontend (from `frontend_next/`)
 ```bash
-yarn start          # Dev server (Create React App via Craco)
-yarn build          # Production build
-yarn test           # Run tests
+npm run dev         # Dev server (Next.js)
+npm run build       # Production build
+npx tsc --noEmit    # Type check
+npx eslint <files>  # Lint (many pre-existing `any` errors in the property page)
 ```
+Backend URL comes from `NEXT_PUBLIC_BACKEND_URL` in `frontend_next/.env`.
 
 ### Backend (from `backend/`)
 ```bash
@@ -35,13 +37,21 @@ python backend_test.py                     # Run test runner script
 ### Backend (`backend/server.py`)
 - Single monolithic FastAPI file (~2400 lines). All routes, models, and business logic are in one file.
 - **API prefix:** `/api`
-- **Admin auth:** Password-based via `POST /api/admin/login`. Default password: `orso2024`.
+- **Admin auth:** `POST /api/admin/login` checks `ADMIN_PASSWORD` (default `orso2024` — must be overridden in production) and returns a signed 12-hour HMAC token. Every route that writes data (properties, settings, trending, sectors, blog, partners, upload, sync) and every read that reveals hidden content (`include_hidden`, `include_drafts`, `/sync/status`, `/debug/*`) depends on `require_admin`; public reads stay open. Secret: `ADMIN_TOKEN_SECRET`, falling back to a hash of `MONGO_URL`. Frontend: `lib/api.ts` stores the token in `sessionStorage`, attaches it via an axios interceptor, and exposes `adminFetch()` used by `app/admin/page.tsx` and `components/admin/BlogTab.tsx`. **Any new mutating route must add `dependencies=[Depends(require_admin)]`, and any new admin call must use `api` or `adminFetch`, never bare `fetch`.** The login has no rate limiting yet (ORSO's backend has one).
 - **Scheduled job:** APScheduler runs Beds24 sync on a configurable interval (default: 1 hour).
 
 ### Database (MongoDB)
 - Database name: `cosycasa`
 - Key collections: `properties`, `categories`, `site_settings`, `bookings`, `blog`, `contacts`
 - Connected via `motor` (async driver). Connection string from `MONGO_URL` env var.
+
+### Booking flow and legal context
+- The "Réserver" button in `frontend_next/app/(site)/locations-vacances-cosy-casa/[id]/page.tsx` first calls `POST /api/bookings/consent` to store the guest's CGV acceptance (property, dates, price shown, CGV version, IP, user-agent) in the `booking_consents` collection, then opens `beds24.com/booking2.php` with `g=st` (Stripe only) and `pc=<deposit %>`. Guest identity and payment are collected on Beds24's page. `POST /api/bookings` exists but nothing in the frontend calls it.
+- Deposit percentage comes from `BOOKING_DEPOSIT_PERCENT` (default 100) and is forced to 100 when arrival is under 30 days away. The rule lives in `effective_deposit_percent()` (server) and is duplicated in the property page (client).
+- `CGV_VERSION` must be bumped whenever `app/(site)/cgv/page.tsx` changes, or consents stop matching.
+- Rental contracts are concluded by GRAVITIMMO / FLUXIA (licensed agent, escrow account), not by AT OME / Cosy Casa. The CGV, legal and privacy pages carry that wording; do not present Cosy Casa as the contracting party or payment collector.
+- Beds24 Property Templates are stored in `templates` and returned by the public API. `strip_private_templates()` drops `template4`, which holds the owner's name and personal address for invoices; never store or display it. Templates 3/6/7/8 feed the FLUXIA contract.
+- `Property.fluxia_mandate` (default true, toggled from the admin's "Mandat FLUXIA" switch) enforces FLUXIA's rule that a property without their mandate must not be published: public endpoints filter `fluxia_mandate: {"$ne": False}` on top of `is_active`, and the sync preserves the flag.
 
 ### External Integrations
 - **Beds24** — Property management system. Properties are synced via `POST /api/sync/beds24`. Availability and pricing are fetched per-property. All synced properties default to `is_active: false` (must be manually activated in admin).

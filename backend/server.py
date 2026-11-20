@@ -1,9 +1,14 @@
-from fastapi import FastAPI, APIRouter, HTTPException, BackgroundTasks, UploadFile, File
+from fastapi import FastAPI, APIRouter, HTTPException, BackgroundTasks, UploadFile, File, Request, Depends
 from fastapi.staticfiles import StaticFiles
 from dotenv import load_dotenv
 from starlette.middleware.cors import CORSMiddleware
 from motor.motor_asyncio import AsyncIOMotorClient
 import os
+import hmac
+import hashlib
+import base64
+import json as _json
+import time as _time
 import logging
 from pathlib import Path
 from pydantic import BaseModel, Field, ConfigDict, EmailStr
@@ -52,11 +57,109 @@ BEDS24_SYNC_INTERVAL_HOURS = int(os.environ.get('BEDS24_SYNC_INTERVAL_HOURS', '1
 # Admin Configuration
 ADMIN_PASSWORD = os.environ.get('ADMIN_PASSWORD', 'orso2024')
 
+async def get_admin_password() -> str:
+    return ADMIN_PASSWORD
+
+
+# ============== ADMIN TOKEN AUTH ==============
+# /admin/login returns a signed, expiring token. Every route that writes data
+# (or reveals hidden/draft content) depends on require_admin(). Public reads
+# stay open: the website itself needs them.
+ADMIN_TOKEN_TTL_SECONDS = 12 * 3600
+# Set ADMIN_TOKEN_SECRET in production. The fallback is derived from the Mongo
+# URL (already a secret) so tokens survive restarts and multiple instances.
+_ADMIN_TOKEN_SECRET = (
+    os.environ.get('ADMIN_TOKEN_SECRET')
+    or hashlib.sha256(("admin-token|" + os.environ['MONGO_URL'] + "|" + os.environ['DB_NAME']).encode()).hexdigest()
+).encode()
+
+
+def _password_fingerprint(password: str) -> str:
+    # ties a token to the password it was issued for: changing the password revokes all tokens
+    return hmac.new(_ADMIN_TOKEN_SECRET, ("pw|" + (password or "")).encode(), hashlib.sha256).hexdigest()[:24]
+
+
+def create_admin_token(password: str) -> str:
+    payload = {"exp": int(_time.time()) + ADMIN_TOKEN_TTL_SECONDS, "pf": _password_fingerprint(password)}
+    body = base64.urlsafe_b64encode(_json.dumps(payload, separators=(",", ":")).encode()).decode().rstrip("=")
+    sig = hmac.new(_ADMIN_TOKEN_SECRET, body.encode(), hashlib.sha256).hexdigest()
+    return f"{body}.{sig}"
+
+
+async def require_admin(request: Request):
+    """FastAPI dependency: 401 unless a valid admin bearer token is presented."""
+    denied = HTTPException(status_code=401, detail="Authentification administrateur requise")
+    header = request.headers.get("authorization") or ""
+    if not header.lower().startswith("bearer "):
+        raise denied
+    token = header[7:].strip()
+    body, _, sig = token.partition(".")
+    if not body or not sig:
+        raise denied
+    expected = hmac.new(_ADMIN_TOKEN_SECRET, body.encode(), hashlib.sha256).hexdigest()
+    if not hmac.compare_digest(sig, expected):
+        raise denied
+    try:
+        payload = _json.loads(base64.urlsafe_b64decode(body + "=" * (-len(body) % 4)))
+    except Exception:
+        raise denied
+    if int(payload.get("exp", 0)) < int(_time.time()):
+        raise HTTPException(status_code=401, detail="Session administrateur expirée, reconnectez-vous")
+    if not hmac.compare_digest(str(payload.get("pf", "")), _password_fingerprint(await get_admin_password())):
+        raise denied
+    return True
+
 # Brevo Configuration
 BREVO_API_KEY = os.environ.get('BREVO_API_KEY', '')
 BREVO_SENDER_EMAIL = os.environ.get('BREVO_SENDER_EMAIL', 'contact@gt-bnb.com')
 BREVO_SENDER_NAME = os.environ.get('BREVO_SENDER_NAME', 'Cosy Casa')
 CONTACT_EMAIL = os.environ.get('CONTACT_EMAIL', 'contact@cosycasa.fr')
+
+# Booking / FLUXIA Configuration
+# Percentage of the total price collected at booking time. The balance is
+# debited by FLUXIA 30 days before arrival (see contrat de réservation directe,
+# art. 4.3). Decided 2026-09-14: 20 % at booking, balance 30 days before arrival.
+# Do NOT deploy with 20 until Beds24 collects 20 % on the booking page AND the
+# J-30 balance auto-charge (pending payment on the auto action) is configured,
+# otherwise the unpaid balance is on the conciergerie (note FLUXIA §4).
+BOOKING_DEPOSIT_PERCENT = int(os.environ.get('BOOKING_DEPOSIT_PERCENT', '20'))
+BOOKING_BALANCE_DUE_DAYS = 30
+# Bump whenever the CGV / contract text shown on the site changes so that
+# stored consents can be matched to the exact version accepted.
+CGV_VERSION = os.environ.get('CGV_VERSION', '2026-09-13')
+
+def effective_deposit_percent(check_in: str) -> int:
+    """Contract art. 4.3: full price is due at booking when arrival is less
+    than BOOKING_BALANCE_DUE_DAYS away, otherwise only the deposit."""
+    try:
+        arrival = datetime.strptime(check_in, "%Y-%m-%d").date()
+    except ValueError:
+        return 100
+    days_until_arrival = (arrival - datetime.now(timezone.utc).date()).days
+    if days_until_arrival < BOOKING_BALANCE_DUE_DAYS:
+        return 100
+    return BOOKING_DEPOSIT_PERCENT
+
+# Beds24 Property Template 4 holds the owner's name and personal address, used
+# as the issuer block of guest invoices (FLUXIA: invoices are issued in the
+# owner's name). `templates` is returned by the public API, so this slot must
+# never be stored nor used as a description candidate.
+# Allowlist rather than blocklist: the frontends only read templates 1, 2 and 5 (description
+# fallback). Everything else stays out of the public API: template4 = owner identity for
+# invoices, 3/6/7/8 = contract texts, and ROOM-level template3 holds private links (Drive,
+# Jotform, welcome guides) that the merge below would otherwise publish.
+PUBLIC_TEMPLATE_KEYS = {"template1", "template2", "template5"}
+
+
+def strip_private_templates(templates: Dict) -> Dict:
+    return {k: v for k, v in (templates or {}).items() if k in PUBLIC_TEMPLATE_KEYS}
+
+
+def _get_client_ip(request: Request) -> str:
+    forwarded = request.headers.get("x-forwarded-for")
+    if forwarded:
+        return forwarded.split(",")[0].strip()
+    return request.client.host if request.client else "unknown"
 
 # Create the main app
 app = FastAPI(title="Cosy Casa API", version="1.0.0")
@@ -113,7 +216,7 @@ async def get_site_images():
         return {"images": images}
     return {"images": DEFAULT_SITE_IMAGES}
 
-@api_router.put("/settings/images")
+@api_router.put("/settings/images", dependencies=[Depends(require_admin)])
 async def update_site_images(images: Dict[str, str]):
     """Update site images"""
     await db.site_settings.update_one(
@@ -128,7 +231,7 @@ async def update_site_images(images: Dict[str, str]):
     )
     return {"success": True, "message": "Images updated"}
 
-@api_router.put("/settings/images/{image_key}")
+@api_router.put("/settings/images/{image_key}", dependencies=[Depends(require_admin)])
 async def update_single_image(image_key: str, url: str = None):
     """Update a single site image"""
     if not url:
@@ -155,7 +258,7 @@ async def get_services_pdf():
         return {"services_pdf_url": settings["services_pdf_url"]}
     return {"services_pdf_url": None}
 
-@api_router.put("/settings/services-pdf")
+@api_router.put("/settings/services-pdf", dependencies=[Depends(require_admin)])
 async def update_services_pdf(url: str):
     """Update services PDF URL"""
     await db.site_settings.update_one(
@@ -169,6 +272,18 @@ async def update_services_pdf(url: str):
         upsert=True
     )
     return {"success": True, "message": "Services PDF URL updated"}
+
+# ============== BOOKING SETTINGS (public) ==============
+
+@api_router.get("/settings/booking")
+async def get_booking_settings():
+    """Public booking rules the frontend needs before redirecting to Beds24."""
+    return {
+        "deposit_percent": BOOKING_DEPOSIT_PERCENT,
+        "balance_due_days": BOOKING_BALANCE_DUE_DAYS,
+        "cgv_version": CGV_VERSION,
+        "payment_collector": "GRAVITIMMO / FLUXIA",
+    }
 
 # ============== TRENDING CARDS (HOMEPAGE) ==============
 
@@ -202,7 +317,7 @@ async def get_trending_cards():
         return {"cards": DEFAULT_TRENDING_CARDS}
     return {"cards": cards}
 
-@api_router.put("/trending")
+@api_router.put("/trending", dependencies=[Depends(require_admin)])
 async def update_trending_cards(cards: List[Dict[str, Any]]):
     """Update the 3 trending cards (expects exactly 3 entries)."""
     if not isinstance(cards, list) or len(cards) != 3:
@@ -224,7 +339,7 @@ async def update_trending_cards(cards: List[Dict[str, Any]]):
 ALLOWED_EXTENSIONS = {'.jpg', '.jpeg', '.png', '.webp', '.gif', '.pdf'}
 MAX_FILE_SIZE = 10 * 1024 * 1024  # 10MB
 
-@api_router.post("/upload/image")
+@api_router.post("/upload/image", dependencies=[Depends(require_admin)])
 async def upload_image(file: UploadFile = File(...)):
     """Upload an image file to Cloudinary and return its URL"""
     # Validate file extension
@@ -344,6 +459,9 @@ class Property(BaseModel):
     currency: str = "EUR"
     is_showcase: bool = False  # True = vitrine only, no booking
     is_active: bool = True
+    # FLUXIA rule: a property may only be published if FLUXIA holds its mandate.
+    # Toggled from the admin; public endpoints exclude fluxia_mandate == False.
+    fluxia_mandate: bool = True
     coordinates: Optional[Dict[str, float]] = None
     # Beds24 specific fields
     min_stay: Optional[int] = None
@@ -446,9 +564,29 @@ class PriceQuote(BaseModel):
     nights: int
     price_per_night: Optional[float] = None
     cleaning_fee: Optional[float] = None
+    security_deposit: Optional[float] = None
     service_fee: Optional[float] = None
     taxes: Optional[float] = None
     breakdown: Optional[List[Dict]] = None
+    message: Optional[str] = None
+
+class BookingConsentCreate(BaseModel):
+    """Proof that the guest accepted the CGV / contract before paying.
+
+    Recorded before the redirect to the Beds24 payment page, because the
+    guest identity is only collected on Beds24's side. The record is matched
+    to the Beds24 booking afterwards by property + dates + amount.
+    """
+    property_id: str
+    check_in: str
+    check_out: str
+    guests: int
+    children: int = 0
+    total_price: float
+    currency: str = "EUR"
+    deposit_percent: int
+    language: str = "fr"
+    cgv_version: str
 
 # ============== BEDS24 SERVICE ==============
 
@@ -808,8 +946,8 @@ class AdminLoginRequest(BaseModel):
 @api_router.post("/admin/login")
 async def admin_login(request: AdminLoginRequest):
     """Validate admin password"""
-    if request.password == ADMIN_PASSWORD:
-        return {"success": True, "message": "Authentication successful"}
+    if hmac.compare_digest(request.password.encode(), ADMIN_PASSWORD.encode()):
+        return {"success": True, "message": "Authentication successful", "token": create_admin_token(ADMIN_PASSWORD)}
     raise HTTPException(status_code=401, detail="Invalid password")
 
 
@@ -857,8 +995,10 @@ class SectorCreate(BaseModel):
     order: int = 0
 
 @api_router.get("/sectors")
-async def get_sectors(include_hidden: Optional[bool] = False):
+async def get_sectors(request: Request, include_hidden: Optional[bool] = False):
     """Get all sectors"""
+    if include_hidden:
+        await require_admin(request)
     query = {} if include_hidden else {"is_active": True}
     sectors = await db.sectors.find(query, {"_id": 0}).sort("order", 1).to_list(50)
     return sectors
@@ -871,7 +1011,7 @@ async def get_sector(slug: str):
         raise HTTPException(status_code=404, detail="Sector not found")
     return sector
 
-@api_router.post("/sectors")
+@api_router.post("/sectors", dependencies=[Depends(require_admin)])
 async def create_sector(sector: SectorCreate):
     """Create a new sector"""
     existing = await db.sectors.find_one({"slug": sector.slug})
@@ -891,7 +1031,7 @@ async def create_sector(sector: SectorCreate):
     del sector_data["_id"]
     return sector_data
 
-@api_router.put("/sectors/{sector_id}")
+@api_router.put("/sectors/{sector_id}", dependencies=[Depends(require_admin)])
 async def update_sector(sector_id: str, sector: SectorCreate):
     """Update a sector"""
     update_data = sector.model_dump()
@@ -907,7 +1047,7 @@ async def update_sector(sector_id: str, sector: SectorCreate):
         raise HTTPException(status_code=404, detail="Sector not found")
     return {"success": True}
 
-@api_router.delete("/sectors/{sector_id}")
+@api_router.delete("/sectors/{sector_id}", dependencies=[Depends(require_admin)])
 async def delete_sector(sector_id: str):
     """Delete a sector"""
     result = await db.sectors.delete_one({"id": sector_id})
@@ -929,8 +1069,10 @@ class BlogPostCreate(BaseModel):
     is_published: bool = True
 
 @api_router.get("/blog")
-async def get_blog_posts(include_drafts: Optional[bool] = False):
+async def get_blog_posts(request: Request, include_drafts: Optional[bool] = False):
     """Get all blog posts"""
+    if include_drafts:
+        await require_admin(request)
     query = {} if include_drafts else {"is_published": True}
     posts = await db.blog_posts.find(query, {"_id": 0}).sort("created_at", -1).to_list(100)
     return posts
@@ -943,7 +1085,7 @@ async def get_blog_post(slug: str):
         raise HTTPException(status_code=404, detail="Blog post not found")
     return post
 
-@api_router.post("/blog")
+@api_router.post("/blog", dependencies=[Depends(require_admin)])
 async def create_blog_post(post: BlogPostCreate):
     """Create a new blog post"""
     existing = await db.blog_posts.find_one({"slug": post.slug})
@@ -957,7 +1099,7 @@ async def create_blog_post(post: BlogPostCreate):
     del post_data["_id"]
     return post_data
 
-@api_router.put("/blog/{post_id}")
+@api_router.put("/blog/{post_id}", dependencies=[Depends(require_admin)])
 async def update_blog_post(post_id: str, post: BlogPostCreate):
     """Update a blog post"""
     update_data = post.model_dump()
@@ -970,7 +1112,7 @@ async def update_blog_post(post_id: str, post: BlogPostCreate):
         raise HTTPException(status_code=404, detail="Blog post not found")
     return {"success": True}
 
-@api_router.delete("/blog/{post_id}")
+@api_router.delete("/blog/{post_id}", dependencies=[Depends(require_admin)])
 async def delete_blog_post(post_id: str):
     """Delete a blog post"""
     result = await db.blog_posts.delete_one({"id": post_id})
@@ -978,7 +1120,7 @@ async def delete_blog_post(post_id: str):
         raise HTTPException(status_code=404, detail="Blog post not found")
     return {"success": True}
 
-@api_router.post("/blog/seed")
+@api_router.post("/blog/seed", dependencies=[Depends(require_admin)])
 async def seed_blog_posts():
     """Seed initial blog posts from original CosyCasa content"""
     count = await db.blog_posts.count_documents({})
@@ -1062,7 +1204,7 @@ async def get_partners():
     partners = await db.partners.find({}, {"_id": 0}).sort("order", 1).to_list(100)
     return partners
 
-@api_router.post("/partners")
+@api_router.post("/partners", dependencies=[Depends(require_admin)])
 async def create_partner(partner: PartnerCreate):
     """Create a new partner"""
     partner_data = partner.model_dump()
@@ -1073,7 +1215,7 @@ async def create_partner(partner: PartnerCreate):
     del partner_data["_id"]
     return partner_data
 
-@api_router.put("/partners/{partner_id}")
+@api_router.put("/partners/{partner_id}", dependencies=[Depends(require_admin)])
 async def update_partner(partner_id: str, partner: PartnerCreate):
     """Update a partner"""
     update_data = partner.model_dump()
@@ -1083,7 +1225,7 @@ async def update_partner(partner_id: str, partner: PartnerCreate):
         raise HTTPException(status_code=404, detail="Partner not found")
     return {"success": True}
 
-@api_router.delete("/partners/{partner_id}")
+@api_router.delete("/partners/{partner_id}", dependencies=[Depends(require_admin)])
 async def delete_partner(partner_id: str):
     """Delete a partner"""
     result = await db.partners.delete_one({"id": partner_id})
@@ -1128,6 +1270,7 @@ async def create_blog_comment(slug: str, comment: CommentCreate):
 # --- Properties ---
 @api_router.get("/properties")
 async def get_properties(
+    request: Request,
     category: Optional[str] = None,
     city: Optional[str] = None,
     guests: Optional[int] = None,
@@ -1137,12 +1280,15 @@ async def get_properties(
     include_hidden: Optional[bool] = False
 ):
     """Get all properties with optional filters"""
+    if include_hidden:
+        await require_admin(request)  # hidden / off-mandate properties are admin-only
     query = {}
 
     # By default, only return active properties (for public site)
     # Admin can request all properties with include_hidden=true
     if not include_hidden:
         query["is_active"] = True
+        query["fluxia_mandate"] = {"$ne": False}  # no publication without FLUXIA mandate
 
     if category:
         query["category"] = category
@@ -1167,14 +1313,14 @@ async def get_properties(
 async def get_property(property_id: str):
     """Get single property by ID"""
     property_data = await db.properties.find_one(
-        {"id": property_id, "is_active": True},
+        {"id": property_id, "is_active": True, "fluxia_mandate": {"$ne": False}},
         {"_id": 0}
     )
     if not property_data:
         raise HTTPException(status_code=404, detail="Property not found")
     return property_data
 
-@api_router.post("/properties", response_model=Property)
+@api_router.post("/properties", response_model=Property, dependencies=[Depends(require_admin)])
 async def create_property(property_data: PropertyCreate):
     """Create a new property"""
     property_obj = Property(**property_data.model_dump())
@@ -1185,7 +1331,7 @@ async def create_property(property_data: PropertyCreate):
     await db.properties.insert_one(doc)
     return property_obj
 
-@api_router.put("/properties/{property_id}")
+@api_router.put("/properties/{property_id}", dependencies=[Depends(require_admin)])
 async def update_property(property_id: str, updates: Dict[str, Any]):
     """Update a property"""
     updates["updated_at"] = datetime.now(timezone.utc).isoformat()
@@ -1201,7 +1347,7 @@ async def update_property(property_id: str, updates: Dict[str, Any]):
     
     return {"success": True, "message": "Property updated"}
 
-@api_router.delete("/properties/{property_id}")
+@api_router.delete("/properties/{property_id}", dependencies=[Depends(require_admin)])
 async def delete_property(property_id: str):
     """Soft delete a property"""
     result = await db.properties.update_one(
@@ -1223,7 +1369,7 @@ async def get_property_availability(
 ):
     """Get availability calendar for a property with blocked dates from Beds24"""
     property_data = await db.properties.find_one(
-        {"id": property_id, "is_active": True},
+        {"id": property_id, "is_active": True, "fluxia_mandate": {"$ne": False}},
         {"_id": 0}
     )
     
@@ -1299,7 +1445,7 @@ async def get_property_availability(
 async def get_price_quote(property_id: str, check: AvailabilityCheck):
     """Get price quote for specific dates - checks availability first"""
     property_data = await db.properties.find_one(
-        {"id": property_id, "is_active": True},
+        {"id": property_id, "is_active": True, "fluxia_mandate": {"$ne": False}},
         {"_id": 0}
     )
     
@@ -1377,6 +1523,8 @@ async def get_price_quote(property_id: str, check: AvailabilityCheck):
                     currency=property_data.get("currency", "EUR"),
                     nights=nights,
                     price_per_night=total_price / nights if nights > 0 else 0,
+                    cleaning_fee=property_data.get("cleaning_fee"),
+                    security_deposit=property_data.get("security_deposit"),
                 )
         
         # Try to get prices from calendar with BeyondPricing
@@ -1419,7 +1567,9 @@ async def get_price_quote(property_id: str, check: AvailabilityCheck):
                         total_price=total_price,
                         currency=property_data.get("currency", "EUR"),
                         nights=nights,
-                        price_per_night=price_per_night
+                        price_per_night=price_per_night,
+                        cleaning_fee=property_data.get("cleaning_fee"),
+                        security_deposit=property_data.get("security_deposit"),
                     )
     
     # Fallback to base price (for properties not connected to Beds24 or if API fails)
@@ -1431,7 +1581,9 @@ async def get_price_quote(property_id: str, check: AvailabilityCheck):
         total_price=total,
         currency=property_data.get("currency", "EUR"),
         nights=nights,
-        price_per_night=base_price
+        price_per_night=base_price,
+        cleaning_fee=property_data.get("cleaning_fee"),
+        security_deposit=property_data.get("security_deposit"),
     )
 
 # --- Bookings ---
@@ -1443,7 +1595,7 @@ async def create_booking(booking: BookingRequest, background_tasks: BackgroundTa
     This ensures no dates are blocked without payment.
     """
     property_data = await db.properties.find_one(
-        {"id": booking.property_id, "is_active": True},
+        {"id": booking.property_id, "is_active": True, "fluxia_mandate": {"$ne": False}},
         {"_id": 0}
     )
     
@@ -1523,7 +1675,7 @@ async def create_booking(booking: BookingRequest, background_tasks: BackgroundTa
         'phone': booking.guest_phone or '',
         'notes': booking.special_requests or '',
         'g': 'st',  # Stripe gateway only
-        'pc': '100'  # 100% payment required
+        'pc': str(effective_deposit_percent(booking.check_in))  # deposit % collected now
     }
     
     payment_url = f"https://beds24.com/booking2.php?{urlencode(booking_params)}"
@@ -1545,6 +1697,53 @@ async def get_booking(booking_id: str):
     if not booking:
         raise HTTPException(status_code=404, detail="Booking not found")
     return booking
+
+
+@api_router.post("/bookings/consent")
+async def record_booking_consent(consent: BookingConsentCreate, http_request: Request):
+    """Store the guest's acceptance of the CGV / direct-booking contract.
+
+    Required by the FLUXIA note d'information (§3): the conciergerie must keep
+    proof that the contract and CGV were accepted before payment.
+    """
+    property_data = await db.properties.find_one(
+        {"id": consent.property_id, "is_active": True, "fluxia_mandate": {"$ne": False}},
+        {"_id": 0, "id": 1, "name": 1, "beds24_id": 1, "beds24_room_id": 1}
+    )
+    if not property_data:
+        raise HTTPException(status_code=404, detail="Property not found")
+
+    if consent.cgv_version != CGV_VERSION:
+        raise HTTPException(
+            status_code=409,
+            detail="Les conditions générales ont été mises à jour. Veuillez recharger la page."
+        )
+
+    doc = {
+        "id": str(uuid.uuid4()),
+        "property_id": consent.property_id,
+        "property_name": property_data.get("name"),
+        "beds24_id": property_data.get("beds24_id"),
+        "beds24_room_id": property_data.get("beds24_room_id"),
+        "check_in": consent.check_in,
+        "check_out": consent.check_out,
+        "guests": consent.guests,
+        "children": consent.children,
+        "total_price": consent.total_price,
+        "currency": consent.currency,
+        "deposit_percent": consent.deposit_percent,
+        "language": consent.language,
+        "cgv_version": consent.cgv_version,
+        "ip": _get_client_ip(http_request),
+        "user_agent": http_request.headers.get("user-agent", "")[:512],
+        "accepted_at": datetime.now(timezone.utc).isoformat(),
+    }
+    await db.booking_consents.insert_one(doc)
+    logger.info(
+        f"CGV consent recorded {doc['id']} for {consent.property_id} "
+        f"{consent.check_in}→{consent.check_out} ({consent.total_price} {consent.currency})"
+    )
+    return {"success": True, "consent_id": doc["id"], "accepted_at": doc["accepted_at"]}
 
 @api_router.post("/properties/{property_id}/booking-url")
 async def generate_booking_url(property_id: str, request: dict):
@@ -1674,7 +1873,7 @@ async def get_property_daily_prices(property_id: str, from_date: str, to_date: s
         "beds24_response": daily_prices
     }
 
-@api_router.get("/debug/beds24-raw/{room_id}")
+@api_router.get("/debug/beds24-raw/{room_id}", dependencies=[Depends(require_admin)])
 async def debug_beds24_raw(room_id: str, arrival: str, departure: str):
     """Debug endpoint to see raw Beds24 API responses"""
     results = {}
@@ -1691,7 +1890,9 @@ async def debug_beds24_raw(room_id: str, arrival: str, departure: str):
                     "endDate": departure,
                     "includePrices": "true",
                     "includeLinkedPrices": "true",
-                    "includeChannels": "true"
+                    "includeChannels": "true",
+                    "includeNumAvail": "true",
+                    "includeAvailability": "true"
                 }
             )
             results["calendar_prices"] = {"status": response.status_code, "data": response.json() if response.status_code == 200 else response.text}
@@ -1726,7 +1927,7 @@ async def submit_contact(contact: ContactRequestCreate, background_tasks: Backgr
     }
 
 # --- Beds24 Sync ---
-@api_router.post("/sync/beds24/images")
+@api_router.post("/sync/beds24/images", dependencies=[Depends(require_admin)])
 async def sync_beds24_images():
     """Sync images from Beds24 for all properties"""
     # Get all properties with beds24_id
@@ -1750,7 +1951,7 @@ async def sync_beds24_images():
     
     return {"success": True, "updated": updated, "total": len(properties)}
 
-@api_router.put("/properties/{property_id}/images")
+@api_router.put("/properties/{property_id}/images", dependencies=[Depends(require_admin)])
 async def update_property_images(property_id: str, images: List[str]):
     """Update property images"""
     result = await db.properties.update_one(
@@ -1763,7 +1964,7 @@ async def update_property_images(property_id: str, images: List[str]):
     
     return {"success": True, "message": "Images updated", "count": len(images)}
 
-@api_router.put("/properties/{property_id}/category")
+@api_router.put("/properties/{property_id}/category", dependencies=[Depends(require_admin)])
 async def update_property_category(property_id: str, category: str):
     """Update property category"""
     valid_categories = ["bedrooms_1_2", "bedrooms_3_4", "bedrooms_5plus"]
@@ -1780,13 +1981,13 @@ async def update_property_category(property_id: str, category: str):
     
     return {"success": True, "message": f"Category updated to {category}"}
 
-@api_router.get("/sync/beds24/properties")
+@api_router.get("/sync/beds24/properties", dependencies=[Depends(require_admin)])
 async def get_beds24_properties_raw():
     """Get raw properties from Beds24 API for debugging"""
     properties = await beds24_service.get_properties()
     return {"properties": properties, "count": len(properties)}
 
-@api_router.post("/init-demo-data")
+@api_router.post("/init-demo-data", dependencies=[Depends(require_admin)])
 async def init_demo_data():
     """Initialize demo properties for display"""
     demo_properties = [
@@ -1972,7 +2173,7 @@ async def init_demo_data():
     
     return {"success": True, "inserted": inserted, "total": len(demo_properties)}
 
-@api_router.post("/sync/beds24")
+@api_router.post("/sync/beds24", dependencies=[Depends(require_admin)])
 async def sync_beds24_properties():
     """Sync properties from Beds24 with full data"""
     beds24_properties = await beds24_service.get_properties()
@@ -2081,7 +2282,7 @@ async def sync_beds24_properties():
         
         # Get description from templates (usually template1 or template2)
         prop_templates = b24_prop.get("templates", {})
-        all_templates = {**prop_templates, **room_templates}
+        all_templates = strip_private_templates({**prop_templates, **room_templates})
         
         # Try to find description in templates
         desc = ""
@@ -2189,7 +2390,7 @@ async def sync_beds24_properties():
         "properties": properties_list
     }
 
-@api_router.post("/sync/beds24/activate-all")
+@api_router.post("/sync/beds24/activate-all", dependencies=[Depends(require_admin)])
 async def activate_all_beds24_properties():
     """Activate all Beds24 synchronized properties"""
     result = await db.properties.update_many(
@@ -2392,7 +2593,7 @@ async def auto_sync_beds24():
             
             # Get description from templates
             prop_templates = b24_prop.get("templates", {})
-            all_templates = {**prop_templates, **room_templates}
+            all_templates = strip_private_templates({**prop_templates, **room_templates})
             
             desc = ""
             for tpl_key in ["template1", "template2", "template4", "template5"]:
@@ -2464,6 +2665,7 @@ async def auto_sync_beds24():
                 property_data["id"] = existing.get("id", f"beds24-{beds24_id}")
                 property_data["is_active"] = existing.get("is_active", False)
                 property_data["is_showcase"] = existing.get("is_showcase", False)
+                property_data["fluxia_mandate"] = existing.get("fluxia_mandate", True)
                 property_data["category"] = existing.get("category", "bedrooms_1_2")
                 property_data["images"] = existing.get("images", [])
                 property_data["created_at"] = existing.get("created_at", datetime.now(timezone.utc).isoformat())
@@ -2503,7 +2705,7 @@ async def auto_sync_beds24():
             upsert=True
         )
 
-@api_router.get("/sync/status")
+@api_router.get("/sync/status", dependencies=[Depends(require_admin)])
 async def get_sync_status():
     """Get the status of the last Beds24 sync"""
     status = await db.sync_status.find_one({"id": "beds24_sync"}, {"_id": 0})
@@ -2522,7 +2724,7 @@ async def get_sync_status():
         "last_sync": status
     }
 
-@api_router.post("/sync/trigger")
+@api_router.post("/sync/trigger", dependencies=[Depends(require_admin)])
 async def trigger_sync():
     """Manually trigger a Beds24 sync"""
     await auto_sync_beds24()
@@ -2560,6 +2762,8 @@ async def startup_event():
     await db.bookings.create_index("id", unique=True)
     await db.contact_requests.create_index("id", unique=True)
     await db.sync_status.create_index("id", unique=True)
+    await db.booking_consents.create_index("id", unique=True)
+    await db.booking_consents.create_index([("property_id", 1), ("check_in", 1)])
     logger.info("Database indexes created")
     
     # Start scheduler for auto-sync

@@ -1,6 +1,7 @@
 'use client';
 
 import { useState, useEffect } from 'react';
+import Image from 'next/image';
 import { Plus, Edit, Trash2, Eye, EyeOff, Save, X, Loader2, Upload, ImageIcon } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -11,6 +12,7 @@ import { Badge } from '@/components/ui/badge';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { toast } from 'sonner';
+import { adminFetch } from '@/lib/api';
 
 const API_URL = `${process.env.NEXT_PUBLIC_BACKEND_URL}/api`;
 
@@ -50,7 +52,7 @@ const BlogTab = () => {
 
   const fetchPosts = async () => {
     try {
-      const res = await fetch(`${API_URL}/blog?include_drafts=true`);
+      const res = await adminFetch(`${API_URL}/blog?include_drafts=true`);
       if (res.ok) setPosts(await res.json());
     } catch (err) {
       console.error(err);
@@ -100,7 +102,7 @@ const BlogTab = () => {
     try {
       const url = editingPost ? `${API_URL}/blog/${editingPost.id}` : `${API_URL}/blog`;
       const method = editingPost ? 'PUT' : 'POST';
-      const res = await fetch(url, { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(form) });
+      const res = await adminFetch(url, { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(form) });
       if (res.ok) {
         toast.success(editingPost ? 'Article mis à jour' : 'Article créé');
         setShowModal(false);
@@ -116,14 +118,14 @@ const BlogTab = () => {
   const deletePost = async (id: string) => {
     if (!window.confirm('Supprimer cet article ?')) return;
     try {
-      const res = await fetch(`${API_URL}/blog/${id}`, { method: 'DELETE' });
+      const res = await adminFetch(`${API_URL}/blog/${id}`, { method: 'DELETE' });
       if (res.ok) { toast.success('Article supprimé'); fetchPosts(); }
     } catch { toast.error('Erreur'); }
   };
 
   const togglePublished = async (post: Post) => {
     try {
-      await fetch(`${API_URL}/blog/${post.id}`, {
+      await adminFetch(`${API_URL}/blog/${post.id}`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ ...post, is_published: !post.is_published }),
@@ -139,7 +141,7 @@ const BlogTab = () => {
     try {
       const formData = new FormData();
       formData.append('file', file);
-      const res = await fetch(`${API_URL}/upload/image`, { method: 'POST', body: formData });
+      const res = await adminFetch(`${API_URL}/upload/image`, { method: 'POST', body: formData });
       if (res.ok) {
         const data = await res.json();
         setForm(prev => ({ ...prev, hero_image: data.url }));
@@ -244,8 +246,8 @@ const BlogTab = () => {
               <Label className="text-xs uppercase tracking-widest text-gray-500">Image Hero</Label>
               {form.hero_image ? (
                 <div className="mt-2 relative group">
-                  <div className="h-40 bg-gray-100 overflow-hidden border border-gray-200">
-                    <img src={form.hero_image} alt="Preview" className="w-full h-full object-cover" />
+                  <div className="relative h-40 bg-gray-100 overflow-hidden border border-gray-200">
+                    <Image src={form.hero_image} alt="Preview" fill sizes="(min-width: 768px) 50vw, 100vw" className="object-cover" />
                   </div>
                   <div className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center gap-3">
                     <label className="cursor-pointer bg-white text-[#2e2e2e] px-4 py-2 text-xs uppercase tracking-widest hover:bg-gray-100">

@@ -1,6 +1,7 @@
 'use client';
 
 import Link from 'next/link';
+import Image from 'next/image';
 import { useTranslation } from 'react-i18next';
 import { MapPin, Mail, Phone, Instagram, Facebook } from 'lucide-react';
 
@@ -15,9 +16,12 @@ export default function Footer() {
           {/* Brand Column */}
           <div className="lg:col-span-2">
             <Link href="/" className="inline-block mb-8">
-              <img
+              <Image
                 src="/cosycasa-logo.png"
                 alt="Cosy Casa"
+                width={497}
+                height={502}
+                unoptimized
                 className="h-32 md:h-36 w-auto brightness-0 invert"
               />
             </Link>
@@ -89,8 +93,8 @@ export default function Footer() {
                 </Link>
               </li>
               <li>
-                <Link href="/conditions-generales-dutilisation" className="text-white/80 hover:text-white transition-colors text-sm">
-                  Conditions générales d&apos;utilisations
+                <Link href="/cgv" className="text-white/80 hover:text-white transition-colors text-sm">
+                  {t('footer.cgv')}
                 </Link>
               </li>
             </ul>

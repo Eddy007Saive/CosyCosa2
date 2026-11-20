@@ -1,6 +1,7 @@
 'use client';
 
 import { useState, useEffect } from 'react';
+import NextImage from 'next/image';
 import {
   Eye, EyeOff, Edit, Trash2, Plus, Image, RefreshCw, Save, X, Check,
   Lock, LogOut, Link as LinkIcon, LayoutDashboard, ImageIcon, FileText,
@@ -23,6 +24,7 @@ import {
   adminLogin, getServicesPdf, updateServicesPdf,
   getPartners, createPartner, updatePartner, deletePartner,
   getTrendingCards, updateTrendingCards,
+  adminFetch, getAdminToken, clearAdminSession,
 } from '@/lib/api';
 import BlogTab from '@/components/admin/BlogTab';
 
@@ -101,6 +103,7 @@ type Property = {
   images?: string[];
   is_showcase: boolean;
   is_active: boolean;
+  fluxia_mandate?: boolean; // false = publication forbidden (no FLUXIA mandate)
 };
 
 type Sector = {
@@ -206,7 +209,9 @@ export default function AdminPage() {
 
   useEffect(() => {
     const auth = sessionStorage.getItem('orso_admin_auth');
-    if (auth === 'true') setIsAuthenticated(true);
+    // a session without a backend token (older login) cannot write anything: ask to log in again
+    if (auth === 'true' && getAdminToken()) setIsAuthenticated(true);
+    else clearAdminSession();
   }, []);
 
   useEffect(() => {
@@ -313,7 +318,7 @@ export default function AdminPage() {
   const loadSectors = async () => {
     setLoadingSectors(true);
     try {
-      const res = await fetch(`${API_URL}/sectors?include_hidden=true`);
+      const res = await adminFetch(`${API_URL}/sectors?include_hidden=true`);
       if (res.ok) setSectors(await res.json());
     } catch { /* silent */ }
     finally { setLoadingSectors(false); }
@@ -334,7 +339,7 @@ export default function AdminPage() {
 
   const handleLogout = () => {
     setIsAuthenticated(false);
-    sessionStorage.removeItem('orso_admin_auth');
+    clearAdminSession();
   };
 
   const handleSyncBeds24 = async () => {
@@ -385,7 +390,7 @@ export default function AdminPage() {
 
   const toggleVisibility = async (property: Property) => {
     try {
-      const res = await fetch(`${API_URL}/properties/${property.id}`, {
+      const res = await adminFetch(`${API_URL}/properties/${property.id}`, {
         method: 'PUT', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ is_active: !property.is_active }),
       });
@@ -393,9 +398,21 @@ export default function AdminPage() {
     } catch { toast.error('Erreur'); }
   };
 
+  // FLUXIA: a property without mandate must not be published on the site.
+  const toggleMandate = async (property: Property) => {
+    const hasMandate = property.fluxia_mandate !== false;
+    try {
+      const res = await adminFetch(`${API_URL}/properties/${property.id}`, {
+        method: 'PUT', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ fluxia_mandate: !hasMandate }),
+      });
+      if (res.ok) { toast.success(hasMandate ? 'Mandat FLUXIA retiré : propriété retirée du site' : 'Mandat FLUXIA confirmé'); loadProperties(); }
+    } catch { toast.error('Erreur'); }
+  };
+
   const updateCategory = async (property: Property, category: string) => {
     try {
-      const res = await fetch(`${API_URL}/properties/${property.id}`, {
+      const res = await adminFetch(`${API_URL}/properties/${property.id}`, {
         method: 'PUT', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ category }),
       });
@@ -406,7 +423,7 @@ export default function AdminPage() {
   const deleteProperty = async (property: Property) => {
     if (!window.confirm(`Supprimer "${property.name}" ?`)) return;
     try {
-      const res = await fetch(`${API_URL}/properties/${property.id}`, { method: 'DELETE' });
+      const res = await adminFetch(`${API_URL}/properties/${property.id}`, { method: 'DELETE' });
       if (res.ok) { toast.success('Propriété supprimée'); loadProperties(); }
     } catch { toast.error('Erreur lors de la suppression'); }
   };
@@ -432,7 +449,7 @@ export default function AdminPage() {
       };
       const url = editingProperty ? `${API_URL}/properties/${editingProperty.id}` : `${API_URL}/properties`;
       const method = editingProperty ? 'PUT' : 'POST';
-      const res = await fetch(url, { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(propertyData) });
+      const res = await adminFetch(url, { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(propertyData) });
       if (res.ok) { toast.success(editingProperty ? 'Propriété mise à jour' : 'Propriété créée'); setShowPropertyModal(false); loadProperties(); }
       else toast.error('Erreur lors de la sauvegarde');
     } catch { toast.error('Erreur lors de la sauvegarde'); }
@@ -459,7 +476,7 @@ export default function AdminPage() {
     if (!selectedPropertyForImages) return;
     try {
       const validUrls = imageUrls.filter(url => url.trim() !== '');
-      const res = await fetch(`${API_URL}/properties/${selectedPropertyForImages.id}/images`, {
+      const res = await adminFetch(`${API_URL}/properties/${selectedPropertyForImages.id}/images`, {
         method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(validUrls),
       });
       if (res.ok) { toast.success(`${validUrls.length} image(s) enregistrée(s)`); setShowImagesModal(false); loadProperties(); }
@@ -470,7 +487,7 @@ export default function AdminPage() {
     try {
       const url = editingSector ? `${API_URL}/sectors/${editingSector.id}` : `${API_URL}/sectors`;
       const method = editingSector ? 'PUT' : 'POST';
-      const res = await fetch(url, { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(sectorForm) });
+      const res = await adminFetch(url, { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(sectorForm) });
       if (res.ok) {
         toast.success(editingSector ? 'Secteur mis à jour' : 'Secteur créé');
         setShowSectorModal(false);
@@ -486,7 +503,7 @@ export default function AdminPage() {
   const deleteSector = async (sectorId: string) => {
     if (!window.confirm('Supprimer ce secteur ?')) return;
     try {
-      const res = await fetch(`${API_URL}/sectors/${sectorId}`, { method: 'DELETE' });
+      const res = await adminFetch(`${API_URL}/sectors/${sectorId}`, { method: 'DELETE' });
       if (res.ok) { toast.success('Secteur supprimé'); loadSectors(); }
     } catch { toast.error('Erreur lors de la suppression'); }
   };
@@ -495,7 +512,7 @@ export default function AdminPage() {
     try {
       const updated = { ...sector, is_active: !sector.is_active } as Record<string, unknown>;
       delete updated.id; delete updated.created_at; delete updated.updated_at;
-      const res = await fetch(`${API_URL}/sectors/${sector.id}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(updated) });
+      const res = await adminFetch(`${API_URL}/sectors/${sector.id}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(updated) });
       if (res.ok) { toast.success(sector.is_active ? 'Secteur masqué' : 'Secteur affiché'); loadSectors(); }
     } catch { toast.error('Erreur'); }
   };
@@ -651,12 +668,13 @@ export default function AdminPage() {
               </div>
             )}
 
-            <div className="grid grid-cols-1 md:grid-cols-5 gap-4 mb-8">
+            <div className="grid grid-cols-1 md:grid-cols-6 gap-4 mb-8">
               {[
                 { value: properties.length, label: 'Total propriétés', color: '' },
                 { value: properties.filter(p => p.beds24_id).length, label: 'Connectées Beds24', color: '' },
                 { value: properties.filter(p => p.is_active).length, label: 'Visibles', color: 'text-green-600' },
                 { value: properties.filter(p => !p.is_active).length, label: 'Masquées', color: 'text-gray-400' },
+                { value: properties.filter(p => p.fluxia_mandate === false).length, label: 'Hors mandat FLUXIA', color: 'text-red-600' },
                 { value: properties.filter(p => p.is_showcase).length, label: 'Vitrines', color: '' },
               ].map(({ value, label, color }) => (
                 <div key={label} className="bg-white p-6 border border-gray-100">
@@ -688,9 +706,9 @@ export default function AdminPage() {
                   ) : properties.map((property) => (
                     <TableRow key={property.id} className={!property.is_active ? 'bg-gray-50' : ''}>
                       <TableCell>
-                        <div className={`w-10 h-10 bg-gray-100 overflow-hidden ${!property.is_active ? 'opacity-50' : ''}`}>
+                        <div className={`relative w-10 h-10 bg-gray-100 overflow-hidden ${!property.is_active ? 'opacity-50' : ''}`}>
                           {property.images?.[0]
-                            ? <img src={property.images[0]} alt="" className="w-full h-full object-cover" />
+                            ? <NextImage src={property.images[0]} alt="" fill sizes="40px" className="object-cover" />
                             : <div className="w-full h-full flex items-center justify-center"><Image className="w-4 h-4 text-gray-400" /></div>}
                         </div>
                       </TableCell>
@@ -699,6 +717,7 @@ export default function AdminPage() {
                           <div className="flex items-center gap-2">
                             <p className="font-medium">{property.name}</p>
                             {!property.is_active && <Badge variant="outline" className="text-xs bg-gray-100 text-gray-500"><EyeOff className="w-3 h-3 mr-1" />Masqué</Badge>}
+                            {property.fluxia_mandate === false && <Badge variant="outline" className="text-xs bg-red-50 text-red-600 border-red-200" title="Sans mandat FLUXIA, la publication est interdite">Hors mandat FLUXIA</Badge>}
                           </div>
                           <p className="text-xs text-gray-500">{property.max_guests} pers · {property.bedrooms} ch · {property.bathrooms} sdb</p>
                         </div>
@@ -721,9 +740,16 @@ export default function AdminPage() {
                           : <span className="text-gray-400 text-xs">Non connecté</span>}
                       </TableCell>
                       <TableCell>
-                        <div className="flex items-center gap-2">
-                          <Switch checked={property.is_active} onCheckedChange={() => toggleVisibility(property)} />
-                          {property.is_showcase && <Badge variant="secondary" className="text-xs">Vitrine</Badge>}
+                        <div className="flex flex-col gap-2">
+                          <div className="flex items-center gap-2" title="Visible sur le site">
+                            <Switch checked={property.is_active} onCheckedChange={() => toggleVisibility(property)} />
+                            <span className="text-xs text-gray-500">Visible</span>
+                            {property.is_showcase && <Badge variant="secondary" className="text-xs">Vitrine</Badge>}
+                          </div>
+                          <div className="flex items-center gap-2" title="Mandat FLUXIA détenu : requis pour publier">
+                            <Switch checked={property.fluxia_mandate !== false} onCheckedChange={() => toggleMandate(property)} />
+                            <span className="text-xs text-gray-500">Mandat FLUXIA</span>
+                          </div>
                         </div>
                       </TableCell>
                       <TableCell>
@@ -806,7 +832,7 @@ export default function AdminPage() {
                           </div>
                         ) : siteImages[key] ? (
                           <>
-                            <img src={siteImages[key]} alt={config.label} className="w-full h-full object-cover" />
+                            <NextImage src={siteImages[key]} alt={config.label} fill sizes="(min-width: 768px) 33vw, 100vw" className="object-cover" />
                             <div className="absolute inset-0 bg-black/0 hover:bg-black/40 transition-colors flex items-center justify-center opacity-0 hover:opacity-100">
                               <div className="text-white text-center"><Upload className="w-6 h-6 mx-auto mb-1" /><span className="text-sm">Glissez une image ou cliquez</span></div>
                             </div>
@@ -867,7 +893,7 @@ export default function AdminPage() {
                     <Label className="text-xs text-gray-500">Image</Label>
                     <div className="mt-2 aspect-[3/2] bg-gray-50 border border-gray-200 relative overflow-hidden">
                       {card.image ? (
-                        <img src={card.image} alt="" className="w-full h-full object-cover" />
+                        <NextImage src={card.image} alt="" fill sizes="(min-width: 768px) 33vw, 100vw" className="object-cover" />
                       ) : (
                         <div className="absolute inset-0 flex items-center justify-center text-gray-400 text-sm">Aucune image</div>
                       )}
@@ -1066,7 +1092,11 @@ export default function AdminPage() {
               <div className="space-y-4">
                 {partners.map((partner) => (
                   <div key={partner.id} className="bg-white border border-gray-100 p-4 flex items-center gap-4">
-                    {partner.image && <img src={partner.image} alt={partner.title} className="w-16 h-16 object-cover flex-shrink-0" />}
+                    {partner.image && (
+                      <div className="relative w-16 h-16 flex-shrink-0 overflow-hidden">
+                        <NextImage src={partner.image} alt={partner.title} fill sizes="64px" className="object-cover" />
+                      </div>
+                    )}
                     {!partner.image && <div className="w-16 h-16 bg-gray-100 flex-shrink-0" />}
                     <div className="flex-1 min-w-0">
                       <p className="font-medium text-[#2e2e2e]">{partner.title}</p>
@@ -1125,7 +1155,7 @@ export default function AdminPage() {
                   </Button>
                 </label>
               </div>
-              {partnerForm.image && <img src={partnerForm.image} alt="" className="mt-2 h-24 object-cover" />}
+              {partnerForm.image && <NextImage src={partnerForm.image} alt="" width={240} height={96} className="mt-2 h-24 w-auto object-cover" />}
             </div>
             <div>
               <Label>Lien (URL ou tel:+33...)</Label>
@@ -1385,8 +1415,8 @@ export default function AdminPage() {
                   </Button>
                 </div>
                 {url.trim() && (
-                  <div className="ml-5 h-24 bg-gray-100 overflow-hidden">
-                    <img src={url} alt="" className="w-full h-full object-cover" onError={(e) => { (e.target as HTMLImageElement).style.display = 'none'; }} />
+                  <div className="relative ml-5 h-24 bg-gray-100 overflow-hidden">
+                    <NextImage src={url} alt="" fill sizes="480px" className="object-cover" onError={(e) => { e.currentTarget.style.display = 'none'; }} />
                   </div>
                 )}
               </div>

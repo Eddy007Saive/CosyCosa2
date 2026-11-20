@@ -147,7 +147,19 @@ const resources = {
         specialRequests: "Demandes spéciales",
         confirm: "Confirmer la réservation",
         success: "Réservation confirmée!",
-        successMsg: "Vous recevrez un email de confirmation sous peu."
+        successMsg: "Vous recevrez un email de confirmation sous peu.",
+        acceptCgv: "J'ai lu et j'accepte les <cgv>Conditions Générales de Vente</cgv> et les <cancel>conditions d'annulation</cancel>.",
+        contractNotice: "Le contrat de location est conclu avec GRAVITIMMO / FLUXIA, agent immobilier titulaire de la carte professionnelle G, mandaté par le propriétaire. Le paiement est encaissé par FLUXIA sur un compte séquestre. Le paiement de l'acompte vaut acceptation du contrat, des CGV et de l'inventaire.",
+        consentRequired: "Veuillez accepter les conditions générales pour continuer.",
+        consentError: "Impossible d'enregistrer votre acceptation. Veuillez réessayer.",
+        redirecting: "Redirection vers le paiement...",
+        priceTtc: "Prix total TTC",
+        cleaningIncluded: "Frais de ménage inclus",
+        securityDeposit: "Dépôt de garantie (demandé séparément)",
+        depositToday: "À régler aujourd'hui ({{percent}} %)",
+        balanceLater: "Solde prélevé {{days}} jours avant l'arrivée",
+        fullPaymentToday: "Totalité à régler aujourd'hui",
+        fullPaymentReason: "Arrivée dans moins de {{days}} jours"
       },
       conciergerie: {
         hero: {
@@ -239,6 +251,7 @@ const resources = {
         contact: "Contact",
         legal: "Mentions Légales",
         privacy: "Politique de Confidentialité",
+        cgv: "Conditions Générales de Vente",
         rights: "Tous droits réservés",
         googleMyBusiness: "Voir sur Google"
       },
@@ -397,7 +410,19 @@ const resources = {
         specialRequests: "Special requests",
         confirm: "Confirm booking",
         success: "Booking confirmed!",
-        successMsg: "You will receive a confirmation email shortly."
+        successMsg: "You will receive a confirmation email shortly.",
+        acceptCgv: "I have read and accept the <cgv>Terms and Conditions of Sale</cgv> and the <cancel>cancellation policy</cancel>.",
+        contractNotice: "The rental contract is concluded with GRAVITIMMO / FLUXIA, a licensed real estate agent (carte professionnelle G) mandated by the owner. Payment is collected by FLUXIA into a dedicated escrow account. Paying the deposit constitutes acceptance of the contract, the terms of sale and the inventory.",
+        consentRequired: "Please accept the terms and conditions to continue.",
+        consentError: "We could not record your acceptance. Please try again.",
+        redirecting: "Redirecting to payment...",
+        priceTtc: "Total price (taxes included)",
+        cleaningIncluded: "Cleaning fee included",
+        securityDeposit: "Security deposit (requested separately)",
+        depositToday: "Due today ({{percent}}%)",
+        balanceLater: "Balance charged {{days}} days before arrival",
+        fullPaymentToday: "Full amount due today",
+        fullPaymentReason: "Arrival in less than {{days}} days"
       },
       conciergerie: {
         hero: {
@@ -469,6 +494,7 @@ const resources = {
         contact: "Contact",
         legal: "Legal Notice",
         privacy: "Privacy Policy",
+        cgv: "Terms and Conditions of Sale",
         rights: "All rights reserved",
         googleMyBusiness: "View on Google"
       },
@@ -547,7 +573,19 @@ const resources = {
       properties: { title: "Nuestros Alquileres", subtitle: "Alojamientos disponibles en Córcega del Sur", filter: "Filtrar", all: "Todos", from: "Desde", perNight: "/ noche", beds: "habitaciones", baths: "baños", guests: "huéspedes máx", viewProperty: "Ver propiedad", contactUs: "Contáctenos", showcase: "Bajo petición" },
       categories: { title: "Nuestra Selección", subtitle: "Nuestros alojamientos", bedrooms_1_2: "1-2 Habitaciones", bedrooms_1_2_desc: "Ideal para una pareja o familia pequeña", bedrooms_3_4: "3-4 Habitaciones", bedrooms_3_4_desc: "Perfecto para familias y grupos", bedrooms_5plus: "5+ Habitaciones", bedrooms_5plus_desc: "Para grandes estancias familiares o entre amigos", vue_mer: "Vista al Mar", vue_mer_desc: "Panoramas sobre el Mediterráneo", plage_a_pieds: "Playa a Pie", plage_a_pieds_desc: "Las playas más bellas a pocos pasos", pieds_dans_eau: "Frente al Mar", pieds_dans_eau_desc: "El lujo supremo", capacity_2_4: "2-4 personas", capacity_6_8: "6-8 personas", capacity_10plus: "+10 pers" },
       property: { description: "Descripción", amenities: "Equipamientos", location: "Ubicación", availability: "Disponibilidad", bookNow: "Reservar ahora", contactForInfo: "Contactar", priceFrom: "Desde", perNight: "/ noche", totalPrice: "Precio total", nights: "noches", night: "noche", selectDates: "Seleccione sus fechas", guests: "Número de huéspedes" },
-      booking: { title: "Finalizar reserva", summary: "Resumen", yourInfo: "Su información", firstName: "Nombre", lastName: "Apellido", email: "Email", phone: "Teléfono", specialRequests: "Peticiones especiales", confirm: "Confirmar reserva", success: "¡Reserva confirmada!", successMsg: "Recibirá un email de confirmación." },
+      booking: { title: "Finalizar reserva", summary: "Resumen", yourInfo: "Su información", firstName: "Nombre", lastName: "Apellido", email: "Email", phone: "Teléfono", specialRequests: "Peticiones especiales", confirm: "Confirmar reserva", success: "¡Reserva confirmada!", successMsg: "Recibirá un email de confirmación.",
+        acceptCgv: "He leído y acepto las <cgv>Condiciones Generales de Venta</cgv> y las <cancel>condiciones de cancelación</cancel>.",
+        contractNotice: "El contrato de alquiler se celebra con GRAVITIMMO / FLUXIA, agente inmobiliario titular de la tarjeta profesional G, mandatado por el propietario. El pago lo cobra FLUXIA en una cuenta de depósito en garantía. El pago del anticipo implica la aceptación del contrato, de las condiciones generales y del inventario.",
+        consentRequired: "Acepte las condiciones generales para continuar.",
+        consentError: "No se pudo registrar su aceptación. Inténtelo de nuevo.",
+        redirecting: "Redirigiendo al pago...",
+        priceTtc: "Precio total (impuestos incluidos)",
+        cleaningIncluded: "Gastos de limpieza incluidos",
+        securityDeposit: "Fianza (solicitada por separado)",
+        depositToday: "A pagar hoy ({{percent}} %)",
+        balanceLater: "Saldo cobrado {{days}} días antes de la llegada",
+        fullPaymentToday: "Importe total a pagar hoy",
+        fullPaymentReason: "Llegada en menos de {{days}} días" },
       conciergerie: {
         hero: { title: "Conserjería Córcega", subtitle: "Confíe la gestión de su propiedad a una conserjería local, experta y comprometida." },
         intro: "Cosy Casa le ofrece un acompañamiento a medida para la gestión locativa de sus bienes.",
@@ -564,7 +602,7 @@ const resources = {
         cta: "Pedir cita"
       },
       contact: { tagline: "CONTACTO", title: "Contáctenos", subtitle: "Nuestro equipo está a su disposición.", writeUs: "Escríbanos", callUs: "Llámenos", mapTagline: "NUESTRO SECTOR", mapTitle: "Nuestro sector geográfico", info: { title: "Información", address: "Porto-Vecchio, Córcega del Sur", email: "hello@conciergerie-cosycasa.fr" } },
-      footer: { tagline: "Conserjería en Córcega del Sur – Servicios premium.", quickLinks: "Enlaces", contact: "Contacto", legal: "Aviso Legal", privacy: "Privacidad", rights: "Todos los derechos reservados" },
+      footer: { tagline: "Conserjería en Córcega del Sur – Servicios premium.", quickLinks: "Enlaces", contact: "Contacto", legal: "Aviso Legal", privacy: "Privacidad", cgv: "Condiciones Generales de Venta", rights: "Todos los derechos reservados" },
       common: { loading: "Cargando...", error: "Error", back: "Volver", close: "Cerrar", save: "Guardar", cancel: "Cancelar" }
     }
   },
@@ -633,7 +671,19 @@ const resources = {
       properties: { title: "I Nostri Affitti", subtitle: "Alloggi disponibili in Corsica del Sud", filter: "Filtra", all: "Tutti", from: "Da", perNight: "/ notte", beds: "camere", baths: "bagni", guests: "ospiti max", viewProperty: "Vedi proprietà", contactUs: "Contattaci", showcase: "Su richiesta" },
       categories: { title: "La Nostra Selezione", subtitle: "I nostri alloggi", bedrooms_1_2: "1-2 Camere", bedrooms_1_2_desc: "Ideale per una coppia o piccola famiglia", bedrooms_3_4: "3-4 Camere", bedrooms_3_4_desc: "Perfetto per famiglie e gruppi", bedrooms_5plus: "5+ Camere", bedrooms_5plus_desc: "Per grandi soggiorni in famiglia o tra amici", vue_mer: "Vista Mare", vue_mer_desc: "Panorami sul Mediterraneo", plage_a_pieds: "Spiaggia a Piedi", plage_a_pieds_desc: "Le spiagge più belle a pochi passi", pieds_dans_eau: "Sul Mare", pieds_dans_eau_desc: "Il lusso supremo", capacity_2_4: "2-4 persone", capacity_6_8: "6-8 persone", capacity_10plus: "+10 pers" },
       property: { description: "Descrizione", amenities: "Dotazioni", location: "Posizione", availability: "Disponibilità", bookNow: "Prenota ora", contactForInfo: "Contatta", priceFrom: "Da", perNight: "/ notte", totalPrice: "Prezzo totale", nights: "notti", night: "notte", selectDates: "Seleziona le date", guests: "Numero di ospiti" },
-      booking: { title: "Completa la prenotazione", summary: "Riepilogo", yourInfo: "I tuoi dati", firstName: "Nome", lastName: "Cognome", email: "Email", phone: "Telefono", specialRequests: "Richieste speciali", confirm: "Conferma", success: "Prenotazione confermata!", successMsg: "Riceverai un'email a breve." },
+      booking: { title: "Completa la prenotazione", summary: "Riepilogo", yourInfo: "I tuoi dati", firstName: "Nome", lastName: "Cognome", email: "Email", phone: "Telefono", specialRequests: "Richieste speciali", confirm: "Conferma", success: "Prenotazione confermata!", successMsg: "Riceverai un'email a breve.",
+        acceptCgv: "Ho letto e accetto le <cgv>Condizioni Generali di Vendita</cgv> e le <cancel>condizioni di cancellazione</cancel>.",
+        contractNotice: "Il contratto di locazione è concluso con GRAVITIMMO / FLUXIA, agente immobiliare titolare della carta professionale G, incaricato dal proprietario. Il pagamento è incassato da FLUXIA su un conto vincolato dedicato. Il pagamento dell'acconto vale accettazione del contratto, delle condizioni generali e dell'inventario.",
+        consentRequired: "Accetta le condizioni generali per continuare.",
+        consentError: "Impossibile registrare la tua accettazione. Riprova.",
+        redirecting: "Reindirizzamento al pagamento...",
+        priceTtc: "Prezzo totale (tasse incluse)",
+        cleaningIncluded: "Spese di pulizia incluse",
+        securityDeposit: "Deposito cauzionale (richiesto separatamente)",
+        depositToday: "Da pagare oggi ({{percent}} %)",
+        balanceLater: "Saldo addebitato {{days}} giorni prima dell'arrivo",
+        fullPaymentToday: "Importo totale da pagare oggi",
+        fullPaymentReason: "Arrivo tra meno di {{days}} giorni" },
       conciergerie: {
         hero: { title: "Concierge Corsica", subtitle: "Affidate la gestione della vostra proprietà a un concierge locale, esperto e impegnato." },
         intro: "Cosy Casa offre un accompagnamento su misura per la gestione locativa dei vostri beni.",
@@ -650,7 +700,7 @@ const resources = {
         cta: "Prenota un appuntamento"
       },
       contact: { tagline: "CONTATTO", title: "Contattaci", subtitle: "Il nostro team è a vostra disposizione.", writeUs: "Scrivici", callUs: "Chiamaci", mapTagline: "IL NOSTRO SETTORE", mapTitle: "Il nostro settore geografico", info: { title: "Informazioni", address: "Porto-Vecchio, Corsica del Sud", email: "hello@conciergerie-cosycasa.fr" } },
-      footer: { tagline: "Concierge in Corsica del Sud – Servizi premium.", quickLinks: "Link Rapidi", contact: "Contatto", legal: "Note Legali", privacy: "Privacy", rights: "Tutti i diritti riservati" },
+      footer: { tagline: "Concierge in Corsica del Sud – Servizi premium.", quickLinks: "Link Rapidi", contact: "Contatto", legal: "Note Legali", privacy: "Privacy", cgv: "Condizioni Generali di Vendita", rights: "Tutti i diritti riservati" },
       common: { loading: "Caricamento...", error: "Errore", back: "Indietro", close: "Chiudi", save: "Salva", cancel: "Annulla" }
     }
   }

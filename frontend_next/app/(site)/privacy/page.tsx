@@ -36,6 +36,7 @@ export default function PrivacyPage() {
               <ul className="list-disc pl-6 orso-body space-y-2 mt-4">
                 <li><strong>Données de contact</strong> : nom, prénom, adresse email, numéro de téléphone (via le formulaire de contact)</li>
                 <li><strong>Données de réservation</strong> : dates de séjour, nombre de voyageurs, préférences</li>
+                <li><strong>Preuve d&apos;acceptation des conditions de réservation</strong> : logement, dates, montant, version des CGV acceptée, adresse IP, navigateur et horodatage, enregistrés au moment où vous acceptez les CGV avant le paiement</li>
                 <li><strong>Données de navigation</strong> : adresse IP, type de navigateur, pages visitées (cookies techniques)</li>
               </ul>
             </section>
@@ -68,7 +69,8 @@ export default function PrivacyPage() {
               <p className="orso-body">Vos données peuvent être transmises à :</p>
               <ul className="list-disc pl-6 orso-body space-y-2 mt-4">
                 <li>Notre équipe interne (service client, réservations)</li>
-                <li>Nos prestataires techniques (hébergement, paiement sécurisé)</li>
+                <li><strong>GRAVITIMMO / FLUXIA</strong>, agent immobilier mandaté par les propriétaires, qui conclut le contrat de location avec vous et encaisse les paiements sur un compte séquestre (identité, coordonnées, détail de la réservation, contrat et preuve d&apos;acceptation des CGV)</li>
+                <li>Nos prestataires techniques (hébergement, moteur de réservation Beds24, paiement sécurisé Stripe)</li>
                 <li>Les propriétaires des biens loués (uniquement les informations nécessaires à la location)</li>
               </ul>
               <p className="orso-body mt-4">Nous ne vendons jamais vos données personnelles à des tiers.</p>
@@ -79,7 +81,7 @@ export default function PrivacyPage() {
               <p className="orso-body">Vos données sont conservées pendant :</p>
               <ul className="list-disc pl-6 orso-body space-y-2 mt-4">
                 <li><strong>Données de contact</strong> : 3 ans après le dernier contact</li>
-                <li><strong>Données de réservation</strong> : 10 ans (obligations comptables)</li>
+                <li><strong>Données de réservation et preuve d&apos;acceptation des CGV</strong> : 10 ans (obligations comptables et preuve du contrat)</li>
                 <li><strong>Données de navigation</strong> : 13 mois maximum</li>
               </ul>
             </section>
@@ -131,7 +133,7 @@ export default function PrivacyPage() {
             </section>
 
             <p className="orso-caption mt-12 text-gray-500">
-              Dernière mise à jour : Mars 2026
+              Dernière mise à jour : Septembre 2026
             </p>
           </div>
         </div>
